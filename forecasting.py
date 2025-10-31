@@ -11,12 +11,7 @@ from tensorflow.keras.layers import LSTM, Dense
 from sklearn.preprocessing import MinMaxScaler
 warnings.filterwarnings("ignore")
  
-# -----------------------------
-# 1. Load Cleaned Data
-# -----------------------------
 df = pd.read_csv("cleaned_retail_sales.csv")
- 
-# Detect date column automatically
 date_col = None
 for col in df.columns:
     if "date" in col.lower() or "time" in col.lower():
@@ -29,17 +24,10 @@ df[date_col] = pd.to_datetime(df[date_col])
  
 os.makedirs("models", exist_ok=True)
 os.makedirs("data", exist_ok=True)
- 
-# -----------------------------
-# 2. Helper — LSTM Training
-# -----------------------------
 def train_lstm(series, n_lags=7, epochs=10):
     """Train simple LSTM on 1D series"""
-    # scale data
     scaler = MinMaxScaler(feature_range=(0, 1))
     scaled = scaler.fit_transform(series.values.reshape(-1, 1))
- 
-    # create supervised dataset
     X, y = [], []
     for i in range(len(scaled) - n_lags):
         X.append(scaled[i:i+n_lags, 0])
@@ -67,46 +55,31 @@ def forecast_lstm(model, scaler, series, steps=30, n_lags=7):
     preds = scaler.inverse_transform(np.array(preds).reshape(-1, 1)).flatten()
     return preds
  
-# -----------------------------
-# 3. Forecast for All Products
-# -----------------------------
 forecast_list = []
 all_products = df["product_id"].unique()
  
 for product_name in all_products:
     print(f"🔄 Training Prophet & LSTM for {product_name}...")
     product_df = df[df['product_id'] == product_name][[date_col, 'units_sold']]
- 
-    # ---------- Prophet ----------
     prophet_df = product_df.rename(columns={date_col: 'ds', 'units_sold': 'y'})
     model_prophet = Prophet(yearly_seasonality=True, weekly_seasonality=True)
     model_prophet.fit(prophet_df)
- 
     future = model_prophet.make_future_dataframe(periods=30)
     forecast_p = model_prophet.predict(future)
     yhat_prophet = forecast_p['yhat'][-30:]
- 
-    # ---------- LSTM ----------
     sales_series = product_df.set_index(date_col)['units_sold']
     train_size = int(len(sales_series) * 0.8)
     train_series = sales_series.iloc[:train_size]
- 
     lstm_model, scaler = train_lstm(train_series)
     yhat_lstm = forecast_lstm(lstm_model, scaler, sales_series, steps=30)
- 
-    # ---------- Evaluation ----------
     actual = sales_series[-30:] if len(sales_series) >= 30 else sales_series
- 
     mae_prophet = mean_absolute_error(actual, yhat_prophet[:len(actual)])
     rmse_prophet = np.sqrt(mean_squared_error(actual, yhat_prophet[:len(actual)]))
- 
     mae_lstm = mean_absolute_error(actual, yhat_lstm[:len(actual)])
     rmse_lstm = np.sqrt(mean_squared_error(actual, yhat_lstm[:len(actual)]))
- 
     print(f"Prophet  MAE:{mae_prophet:.2f} RMSE:{rmse_prophet:.2f}")
     print(f"LSTM     MAE:{mae_lstm:.2f} RMSE:{rmse_lstm:.2f}")
- 
-    # ---------- Choose Best ----------
+
     if rmse_lstm < rmse_prophet:
         print("✅ LSTM better, saving LSTM predictions.")
         best_forecast = yhat_lstm
@@ -118,7 +91,6 @@ for product_name in all_products:
         with open(f"models/prophet_model_{product_name}.pkl", "wb") as f:
             pickle.dump(model_prophet, f)
  
-    # ---------- Save Forecast ----------
     forecast_dates = pd.date_range(start=product_df[date_col].max() + pd.Timedelta(days=1), periods=30)
     temp = pd.DataFrame({
         'date': forecast_dates,
@@ -126,10 +98,6 @@ for product_name in all_products:
         'Product ID': product_name
     })
     forecast_list.append(temp)
- 
-# -----------------------------
-# 4. Combine and Save
-# -----------------------------
 forecast_all = pd.concat(forecast_list)
 forecast_all.to_csv("data/forecast_results.csv", index=False)
 print("\n✅ Forecast results saved with Prophet & LSTM comparison in data/forecast_results.csv")
